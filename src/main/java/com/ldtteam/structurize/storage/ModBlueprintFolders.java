@@ -19,8 +19,8 @@ import static com.ldtteam.structurize.api.util.constant.Constants.BLUEPRINT_FOLD
  * Finds a mod's built-in structure pack folder ({@code blueprints/<modid>}).
  * <p>
  * Since FML 12 a mod's content roots are folders in a dev run but the jar FILE itself for a packaged mod, so the folder
- * must be resolved inside the jar's zip file system there. Those file systems stay open for the game's lifetime because
- * packs read their blueprints lazily; each jar is opened once and shared by the client and server loaders.
+ * must be resolved inside the jar's zip file system there. Only jars that supply a structure pack folder stay open for
+ * lazy reads. The client and server loaders share these file systems.
  */
 public final class ModBlueprintFolders
 {
@@ -50,13 +50,8 @@ public final class ModBlueprintFolders
     {
         for (final Path root : contentRoots)
         {
-            final Path base = Files.isRegularFile(root) ? jarRoot(root) : root;
-            if (base == null)
-            {
-                continue;
-            }
-            final Path folder = base.resolve(BLUEPRINT_FOLDER).resolve(modId);
-            if (Files.isDirectory(folder))
+            final Path folder = Files.isRegularFile(root) ? findInJar(root, modId) : packFolder(root, modId);
+            if (folder != null && Files.isDirectory(folder))
             {
                 return folder;
             }
@@ -64,13 +59,31 @@ public final class ModBlueprintFolders
         return null;
     }
 
+    private static Path packFolder(final Path root, final String modId)
+    {
+        return root.resolve(BLUEPRINT_FOLDER).resolve(modId);
+    }
+
     @Nullable
-    private static Path jarRoot(final Path jar)
+    private static Path findInJar(final Path jar, final String modId)
     {
         final FileSystem fs = JAR_FILE_SYSTEMS.computeIfAbsent(jar.toAbsolutePath().normalize(), path -> {
             try
             {
-                return FileSystems.newFileSystem(path);
+                final FileSystem opened = FileSystems.newFileSystem(path);
+                boolean retained = false;
+                try
+                {
+                    retained = Files.isDirectory(packFolder(opened.getPath("/"), modId));
+                    return retained ? opened : null;
+                }
+                finally
+                {
+                    if (!retained)
+                    {
+                        opened.close();
+                    }
+                }
             }
             catch (final IOException | RuntimeException e)
             {
@@ -78,6 +91,6 @@ public final class ModBlueprintFolders
                 return null;
             }
         });
-        return fs == null ? null : fs.getPath("/");
+        return fs == null ? null : packFolder(fs.getPath("/"), modId);
     }
 }
