@@ -1,5 +1,7 @@
 package com.ldtteam.structurize.blueprints.v1;
 
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import com.ldtteam.structurize.api.util.BlockPosUtil;
 import com.ldtteam.structurize.api.util.Log;
 import com.ldtteam.structurize.blockentities.interfaces.IBlueprintDataProviderBE;
@@ -289,6 +291,32 @@ public class BlueprintUtil
         return tag;
     }
 
+    private record PaletteKey(int version, CompoundTag state) {}
+
+    // Only cache migrated NBT. Registry lookup and invalid-property handling still run for every entry.
+    private static final Cache<PaletteKey, CompoundTag> MIGRATED_PALETTE = CacheBuilder.newBuilder()
+        .maximumSize(2048)
+        .build();
+
+    private static CompoundTag migratePaletteEntry(final int version, final CompoundTag state)
+    {
+        if (version <= 1343 || version >= SharedConstants.getCurrentVersion().dataVersion().version() || state.sizeInBytes() > 2048)
+        {
+            return DataFixerUtils.runDataFixer(state, References.BLOCK_STATE, version);
+        }
+
+        final CompoundTag cached = MIGRATED_PALETTE.getIfPresent(new PaletteKey(version, state));
+        if (cached != null)
+        {
+            return cached;
+        }
+
+        // CompoundTag keys use structural equality. Both the key and the fixer's input must be independent
+        // of caller-owned NBT, even when the fixer returns (or modifies) its input.
+        return MIGRATED_PALETTE.asMap().computeIfAbsent(new PaletteKey(version, state.copy()),
+            key -> DataFixerUtils.runDataFixer(key.state().copy(), References.BLOCK_STATE, key.version()));
+    }
+
     public static List<BlockState> fixPalette(final int oldDataVersion, final ListTag paletteTag)
     {
         final short paletteSize = (short) paletteTag.size();
@@ -299,7 +327,7 @@ public class BlueprintUtil
             final CompoundTag nbt = paletteTag.getCompoundOrEmpty(i);
             try
             {
-                final CompoundTag fixedNbt = DataFixerUtils.runDataFixer(nbt, References.BLOCK_STATE, oldDataVersion);
+                final CompoundTag fixedNbt = migratePaletteEntry(oldDataVersion, nbt);
 
                 switch (oldDataVersion)
                 {
