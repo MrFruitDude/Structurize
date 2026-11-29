@@ -14,7 +14,6 @@ import net.minecraft.nbt.NbtAccounter;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.BufferedOutputStream;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
@@ -426,7 +425,7 @@ public class StructurePacks
     {
         try
         {
-            final CompoundTag nbt = NbtIo.readCompressed(new ByteArrayInputStream(Files.readAllBytes(path)), NbtAccounter.unlimitedHeap());
+            final CompoundTag nbt = readBlueprintTag(path);
             final Blueprint blueprint = BlueprintUtil.readBlueprintFromNBT(nbt);
             if (blueprint == null) return null;
 
@@ -443,6 +442,14 @@ public class StructurePacks
             }
         }
         return null;
+    }
+
+    private static CompoundTag readBlueprintTag(final Path path) throws IOException
+    {
+        try (final var input = Files.newInputStream(path))
+        {
+            return NbtIo.readCompressed(input, NbtAccounter.unlimitedHeap());
+        }
     }
 
     /**
@@ -509,7 +516,7 @@ public class StructurePacks
                     {
                         try
                         {
-                            final CompoundTag nbt = NbtIo.readCompressed(new ByteArrayInputStream(Files.readAllBytes(file)), NbtAccounter.unlimitedHeap());
+                            final CompoundTag nbt = readBlueprintTag(file);
                             final Blueprint blueprint = BlueprintUtil.readBlueprintFromNBT(nbt);
                             if (blueprint != null)
                             {
