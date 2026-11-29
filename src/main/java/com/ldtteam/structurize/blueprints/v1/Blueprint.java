@@ -495,12 +495,17 @@ public class Blueprint implements IFakeLevelBlockGetter
     @Nullable
     public CompoundTag getTileEntityData(final BlockPos worldPos, final BlockPos structurePos)
     {
-        if (!getBlockInfoAsMap().containsKey(structurePos) || !getBlockInfoAsMap().get(structurePos).hasTileEntityData())
+        final BlockInfo info = getBlockInfoAt(structurePos);
+        if (info == null && (cacheBlockInfoMap == null || !cacheBlockInfoMap.containsKey(structurePos)))
+        {
+            return null;
+        }
+        if (!info.hasTileEntityData())
         {
             return null;
         }
 
-        final CompoundTag te = getBlockInfoAsMap().get(structurePos).getTileEntityData().copy();
+        final CompoundTag te = info.getTileEntityData().copy();
         final BlockPos tePos = structurePos.offset(worldPos);
         te.putInt("x", tePos.getX());
         te.putInt("y", tePos.getY());
@@ -518,7 +523,7 @@ public class Blueprint implements IFakeLevelBlockGetter
     public Item getItem(final BlockPos pos)
     {
         @Nullable
-        final BlockInfo info = this.getBlockInfoAsMap().getOrDefault(pos, null);
+        final BlockInfo info = getBlockInfoAt(pos);
         if (info == null || info.getState() == null || info.getState().isAir()
             || BlockUtils.isLiquidOnlyBlock(info.getState().getBlock()))
         {
@@ -543,6 +548,14 @@ public class Blueprint implements IFakeLevelBlockGetter
         cacheBlockInfo = new ArrayList<>(getVolume());
         cacheBlockInfoMap = new HashMap<>(getVolume());
         cacheEntitiesMap = new HashMap<>(getEntities().length);
+        final Map<BlockPos, List<CompoundTag>> entitiesByPosition = new HashMap<>();
+        for (final CompoundTag entity : getEntities())
+        {
+            if (entity != null)
+            {
+                entitiesByPosition.computeIfAbsent(getEntityPosition(entity), ignored -> new ArrayList<>()).add(entity);
+            }
+        }
         for (short y = 0; y < this.sizeY; y++)
         {
             for (short z = 0; z < this.sizeZ; z++)
@@ -553,10 +566,8 @@ public class Blueprint implements IFakeLevelBlockGetter
                     final BlockInfo blockInfo = new BlockInfo(tempPos, palette.get(structure[y][z][x] & 0xFFFF), tileEntities[y][z][x]);
                     cacheBlockInfo.add(blockInfo);
                     cacheBlockInfoMap.put(tempPos, blockInfo);
-                    cacheEntitiesMap.put(tempPos,
-                        Arrays.stream(this.getEntities())
-                            .filter(data -> data != null && isAtPos(data, tempPos))
-                            .toArray(CompoundTag[]::new));
+                    final List<CompoundTag> entitiesHere = entitiesByPosition.get(tempPos);
+                    cacheEntitiesMap.put(tempPos, entitiesHere == null ? new CompoundTag[0] : entitiesHere.toArray(CompoundTag[]::new));
                 }
             }
         }
@@ -639,16 +650,54 @@ public class Blueprint implements IFakeLevelBlockGetter
      */
     private BlockPos findPrimaryBlockOffset()
     {
-        final List<BlockInfo> list = getBlockInfoAsList().stream()
-            .filter(blockInfo -> blockInfo.getState().getBlock() instanceof IAnchorBlock ||
-                (blockInfo.hasTileEntityData() && blockInfo.getTileEntityData().contains(TAG_BLUEPRINTDATA)))
-            .toList();
-
-        if (list.size() != 1)
+        if (cacheBlockInfo != null)
         {
-            return new BlockPos(getSizeX() / 2, 0, getSizeZ() / 2);
+            BlockInfo anchor = null;
+            boolean multiple = false;
+            for (final BlockInfo info : cacheBlockInfo)
+            {
+                if (isPrimaryBlock(info.getState(), info.getTileEntityData()))
+                {
+                    multiple |= anchor != null;
+                    anchor = info;
+                }
+            }
+            return anchor == null || multiple ? primaryOffsetFallback() : anchor.getPos();
         }
-        return list.get(0).getPos();
+
+        BlockPos anchor = null;
+        boolean multiple = false;
+        for (int y = 0; y < sizeY; y++)
+        {
+            for (int z = 0; z < sizeZ; z++)
+            {
+                for (int x = 0; x < sizeX; x++)
+                {
+                    if (isPrimaryBlock(palette.get(structure[y][z][x] & 0xFFFF), tileEntities[y][z][x]))
+                    {
+                        if (anchor == null)
+                        {
+                            anchor = new BlockPos(x, y, z);
+                        }
+                        else
+                        {
+                            multiple = true;
+                        }
+                    }
+                }
+            }
+        }
+        return anchor == null || multiple ? primaryOffsetFallback() : anchor;
+    }
+
+    private BlockPos primaryOffsetFallback()
+    {
+        return new BlockPos(getSizeX() / 2, 0, getSizeZ() / 2);
+    }
+
+    private static boolean isPrimaryBlock(final BlockState state, @Nullable final CompoundTag tileEntity)
+    {
+        return state.getBlock() instanceof IAnchorBlock || (tileEntity != null && tileEntity.contains(TAG_BLUEPRINTDATA));
     }
 
     /**
@@ -946,20 +995,13 @@ public class Blueprint implements IFakeLevelBlockGetter
             includeEntities ? getCachedEntitiesAsMap().getOrDefault(pos, new CompoundTag[0]) : new CompoundTag[0]);
     }
 
-    /**
-     * Check if an entityData object is at the local position.
-     * 
-     * @param entityData the data object to check.
-     * @param pos        the pos to check.
-     * @return true if so.
-     */
-    private static boolean isAtPos(final CompoundTag entityData, final BlockPos pos)
+    private static BlockPos getEntityPosition(final CompoundTag entityData)
     {
         final ListTag list = entityData.getListOrEmpty(ENTITY_POS);
         final int x = (int) list.getDoubleOr(0, 0D);
         final int y = (int) list.getDoubleOr(1, 0D);
         final int z = (int) list.getDoubleOr(2, 0D);
-        return new BlockPos(x, y, z).equals(pos);
+        return new BlockPos(x, y, z);
     }
 
     /**
@@ -970,7 +1012,36 @@ public class Blueprint implements IFakeLevelBlockGetter
      */
     public BlockState getBlockState(final BlockPos pos)
     {
-        return getBlockInfoAsMap().get(pos).getState();
+        if (cacheBlockInfoMap != null)
+        {
+            return cacheBlockInfoMap.get(pos).getState();
+        }
+        if (!containsPosition(pos))
+        {
+            throw new NullPointerException("No block at blueprint position " + pos);
+        }
+        return palette.get(structure[pos.getY()][pos.getZ()][pos.getX()] & 0xFFFF);
+    }
+
+    @Nullable
+    final BlockInfo getBlockInfoAt(final BlockPos pos)
+    {
+        if (cacheBlockInfoMap != null)
+        {
+            return cacheBlockInfoMap.get(pos);
+        }
+        if (!containsPosition(pos))
+        {
+            return null;
+        }
+        return new BlockInfo(pos.immutable(), palette.get(structure[pos.getY()][pos.getZ()][pos.getX()] & 0xFFFF),
+            tileEntities[pos.getY()][pos.getZ()][pos.getX()]);
+    }
+
+    private boolean containsPosition(@Nullable final BlockPos pos)
+    {
+        return pos != null && pos.getX() >= 0 && pos.getX() < sizeX && pos.getY() >= 0 && pos.getY() < sizeY
+            && pos.getZ() >= 0 && pos.getZ() < sizeZ;
     }
 
     @Override
@@ -1001,7 +1072,7 @@ public class Blueprint implements IFakeLevelBlockGetter
     @javax.annotation.Nullable
     public BlockEntity getBlockEntity(final BlockPos pos)
     {
-        return BlueprintUtils.constructTileEntity(getBlockInfoAsMap().get(pos), null);
+        return BlueprintUtils.constructTileEntity(getBlockInfoAt(pos), null);
     }
 
     @Override

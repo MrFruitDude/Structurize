@@ -32,7 +32,7 @@ public class BlueprintTagUtils
     public static Map<BlockPos, List<String>> getBlueprintTags(final Blueprint blueprint)
     {
         final BlockPos anchorPos = blueprint.getPrimaryBlockOffset();
-        final CompoundTag nbt = blueprint.getBlockInfoAsMap().get(anchorPos).getTileEntityData();
+        final CompoundTag nbt = blueprint.getBlockInfoAt(anchorPos).getTileEntityData();
 
         if (nbt != null)
         {
@@ -52,7 +52,7 @@ public class BlueprintTagUtils
      */
     public static boolean isInvisible(final Blueprint blueprint)
     {
-        final BlockInfo anchor = blueprint.getBlockInfoAsMap().get(blueprint.getPrimaryBlockOffset());
+        final BlockInfo anchor = blueprint.getBlockInfoAt(blueprint.getPrimaryBlockOffset());
         if (anchor.getState().getBlock() instanceof IInvisibleBlueprintAnchorBlock invis &&
                 !invis.isVisible(anchor.getTileEntityData()))
         {
