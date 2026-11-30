@@ -10,7 +10,7 @@ import com.ldtteam.structurize.placement.SimplePlacementContext;
 import com.ldtteam.structurize.placement.handlers.placement.IPlacementHandler;
 import com.ldtteam.structurize.placement.handlers.placement.PlacementHandlers;
 import com.ldtteam.structurize.tag.ModTags;
-import net.minecraft.SharedConstants;
+import net.minecraft.util.context.ContextMap;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
@@ -42,8 +42,8 @@ import net.minecraft.world.level.chunk.*;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.*;
-import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.levelgen.densityfunction.DensityVolume;
+import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
 import net.minecraft.world.level.levelgen.material.MaterialRuleContext;
 import net.minecraft.world.level.levelgen.material.rule.RuleEvaluator;
 import net.minecraft.world.level.material.Fluid;
@@ -267,17 +267,19 @@ public final class BlockUtils
 
                 // A single-position volume, as vanilla's MaterialSystem#topMaterial uses; the rule only samples at this position.
                 final DensityVolume volume = new DensityVolume(1, 1, 1, locX, locY, locZ);
-                try (NoiseChunk noiseChunk = new NoiseChunk(randomState,
-                    Beardifier.forStructuresInChunk(serverLevel.structureManager(), chunk.getPos()),
-                    generatorSettings,
-                    createGlobalFluidPicker(generatorSettings),
-                    Blender.empty(),
-                    volume))
+                // Match NoiseChunk's empty-blender sampler context. Surface rules only need the
+                // samplers, so there is no need to construct an aquifer for this block.
+                final var beardifier = Beardifier.forStructuresInChunk(serverLevel.structureManager(), chunk.getPos());
+                final var buffers = randomState.acquireDensityBufferPool();
+                try
                 {
+                    final var fields = ContextMap.builder().set(Beardifier.CONTEXT_KEY, beardifier).build();
+                    final var samplers = randomState.samplersWithContext(SamplerContext.builder()
+                        .setUserFields(fields).useBufferArena(buffers).enableCaches().build());
                     final MaterialRuleContext ctx = new MaterialRuleContext(randomState.surfaceSystem(),
                         randomState,
                         volume,
-                        noiseChunk.cachingSamplers(),
+                        samplers,
                         serverLevel.getBiomeManager()::getBiome,
                         new WorldGenerationContext(chunkGenerator, serverLevel),
                         null);
@@ -285,6 +287,10 @@ public final class BlockUtils
                     ctx.updateXZ(locX, locZ, surfaceGradient(chunk, locX, locZ, 1, 0), surfaceGradient(chunk, locX, locZ, 0, 1));
                     ctx.updateY(stoneDepthAbove, stoneDepthBelow, waterHeight, locY);
                     return rule.tryApply(locX, locY, locZ);
+                }
+                finally
+                {
+                    randomState.releaseDensityBufferPool(buffers);
                 }
             }
             else if (generator instanceof FlatLevelSource chunkGenerator)
@@ -311,21 +317,6 @@ public final class BlockUtils
         final int z = SectionPos.sectionRelative(blockZ);
         return chunk.getHeight(Heightmap.Types.WORLD_SURFACE, Math.min(x + dx, 15), Math.min(z + dz, 15))
             - chunk.getHeight(Heightmap.Types.WORLD_SURFACE, Math.max(x - dx, 0), Math.max(z - dz, 0));
-    }
-
-    private static Aquifer.FluidPicker createGlobalFluidPicker(final NoiseGeneratorSettings settings)
-    {
-        final Aquifer.FluidStatus lavaStatus = new Aquifer.FluidStatus(-54, Blocks.LAVA.defaultBlockState());
-        final int seaLevel = settings.seaLevel();
-        final Aquifer.FluidStatus seaStatus = new Aquifer.FluidStatus(seaLevel, settings.defaultFluid());
-        final Aquifer.FluidStatus emptyStatus = new Aquifer.FluidStatus(DimensionType.MIN_Y * 2, Blocks.AIR.defaultBlockState());
-        return (x, y, z) -> {
-            if (SharedConstants.DEBUG_DISABLE_FLUID_GENERATION)
-            {
-                return emptyStatus;
-            }
-            return y < Math.min(-54, seaLevel) ? lavaStatus : seaStatus;
-        };
     }
 
     /**
