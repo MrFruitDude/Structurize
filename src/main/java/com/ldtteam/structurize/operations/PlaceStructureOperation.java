@@ -52,10 +52,15 @@ public class PlaceStructureOperation extends BaseOperation
         this.currentPos = NULL_POS;
     }
 
+    public boolean targetsWorld(final ServerLevel world)
+    {
+        return placer.getHandler().getWorld() == world;
+    }
+
     @Override
     public boolean apply(final ServerLevel world)
     {
-        if (placer.isReady() && placer.getHandler().getWorld().dimension().identifier().equals(world.dimension().identifier()))
+        if (targetsWorld(world) && placer.isReady())
         {
             StructurePhasePlacementResult result;
             switch (structurePhase)

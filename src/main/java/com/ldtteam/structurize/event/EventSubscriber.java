@@ -11,6 +11,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -73,8 +74,18 @@ public class EventSubscriber
     }
 
     @SubscribeEvent
+    public static void onWorldUnload(final LevelEvent.Unload event)
+    {
+        if (event.getLevel() instanceof ServerLevel world)
+        {
+            Manager.onWorldUnload(world);
+        }
+    }
+
+    @SubscribeEvent
     public static void onServerStopped(@NotNull final ServerStoppingEvent event)
     {
+        Manager.onServerStopping();
         IOPool.shutdown();
     }
 }
